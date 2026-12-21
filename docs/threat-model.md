@@ -142,12 +142,7 @@ An attacker can craft a GitHub issue body, Asana task description, or the commen
 
 **T-6 (Mitigated):** The Dispatch Router Lambda's IAM policy grants only `bedrock-agentcore:InvokeAgentRuntime`, scoped to `arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/*` and the corresponding `runtime/*/runtime-endpoint/*` shape. The router cannot invoke runtimes in other accounts or regions, and cannot call `bedrock:InvokeAgent` on the legacy Bedrock Agents service.
 
-**T-7 (Mitigated in guidance):** The deploy role's OIDC trust policy is created by operators (not by the foundation stack). Every piece of shipping guidance — `docs/aws-deploy.md` §1.3, `skills/pdlc-agents-setup-claude-code`, `skills/pdlc-agents-register-triggers` — recommends `StringEquals` with two explicit `sub` claims:
-
-- `repo:<org>/<repo>:ref:refs/heads/main` — covers `push`-to-main deploys and comment-driven triggers (`issue_comment`, `pull_request_review_comment`, `pull_request_review`), which all run in the default-branch context.
-- `repo:<org>/<repo>:pull_request` — covers `claude-code.yml`'s `pull_request: [opened, synchronize]` trigger, the only true "pull_request event" in OIDC terms.
-
-Wildcards (`StringLike: repo:<org>/<repo>:*`) are explicitly called out as anti-patterns. Operators are responsible for applying the guidance when they create the role.
+**T-7 (Mitigated in guidance):** The deploy role's OIDC trust policy is created by operators (not by the foundation stack). The shipping guidance (`docs/aws-deploy.md` §1.3, `infra/deploy-role/`, `skills/sdlc-agents-provision-aws`, `skills/sdlc-agents-setup-claude-code`, `skills/sdlc-agents-register-triggers`) uses `StringEquals` with one `sub` claim, `repo:<org>/<repo>:ref:refs/heads/main`, and audience `sts.amazonaws.com`. Pull-request subjects are not trusted, because a pull request can edit the workflow that requests the credentials. For that reason workflows that assume a role use only default-branch triggers (`push` to main, `issue_comment`). The role carries the scoped policy in `infra/deploy-role/deploy-policy.json`, not an administrator policy. Wildcards (`StringLike: repo:<org>/<repo>:*`) are anti-patterns. `scripts/check_deploy_role.py` runs in CI and fails on an administrator policy, a pull-request or wildcard subject, and pull-request triggers on role-assuming workflows. Operators are responsible for applying the guidance when they create the role.
 
 ### 3.3 Credential & Secret Management
 

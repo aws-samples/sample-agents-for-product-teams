@@ -88,7 +88,7 @@ Add a line for each agent in `.sdlc-agents/selection.yaml`. Commit.
 
 #### 2. Confirm the deploy role OIDC trust is scoped to the target repo
 
-The trust policy for the deploy role is created manually (or via `sdlc-agents-provision-aws`) when you first set up the account — see `docs/aws-deploy.md` §1.3. It should use `StringEquals` on `sub` with two explicit subjects: `repo:<ORG>/<REPO>:ref:refs/heads/main` (covers deploy workflows on `push` to main AND the dispatch workflow's `issue_comment` / `pull_request_review_comment` events, which run in the default-branch context) and `repo:<ORG>/<REPO>:pull_request` (covers `claude-code.yml`'s `pull_request: [opened, synchronize]` trigger — the only true "pull request event" in OIDC terms). If the user is bringing a brand-new repo, the role's trust policy was scoped to a different `<ORG>/<REPO>` — update the role directly (`aws iam update-assume-role-policy`) to add their repo's two subjects, or create a fresh role for them.
+The trust policy for the deploy role is created manually (or via `sdlc-agents-provision-aws`) when you first set up the account — see `docs/aws-deploy.md` §1.3. It must use `StringEquals` on `sub` with one subject: `repo:<ORG>/<REPO>:ref:refs/heads/main` (deploy workflows on `push` to main and the dispatch workflow's `issue_comment` event, which runs in the default-branch context). Never trust the pull-request subject or a wildcard, and never add `pull_request*` triggers to a workflow that assumes the role. If the user is bringing a brand-new repo, the role's trust policy was scoped to a different `<ORG>/<REPO>` — update the role directly (`aws iam update-assume-role-policy`) or create a fresh role for them.
 
 ### Slack (gap — not yet supported end-to-end)
 

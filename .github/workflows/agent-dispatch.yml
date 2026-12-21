@@ -10,9 +10,9 @@
 name: Agent Dispatch
 
 on:
+  # Only default-branch triggers: the deploy role trusts the main-branch OIDC
+  # subject. pull_request_review_comment runs with the pull-request subject.
   issue_comment:
-    types: [created]
-  pull_request_review_comment:
     types: [created]
 
 permissions:

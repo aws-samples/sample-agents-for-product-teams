@@ -29,53 +29,40 @@ aws iam list-open-id-connect-providers \
 
 ### 0b. Deploy role
 
-Trust policy uses `StringEquals` on two explicit `sub` values — see `docs/aws-deploy.md` §1.3 for the reasoning (do **not** use `StringLike: "repo:<org>/<repo>:*"`, it lets any branch assume the role).
+The role trusts one subject only: the `main` branch of the target repo (`repo:<owner>/<repo>:ref:refs/heads/main`), with audience `sts.amazonaws.com`. Pull-request runs, other branches, tags and `StringLike` wildcards are not trusted, so a pull request that edits a workflow cannot obtain AWS credentials. See `docs/aws-deploy.md` §1.3. The templates are `infra/deploy-role/trust-policy.json` and `infra/deploy-role/deploy-policy.json`.
 
 ```bash
 GH_OWNER=$(yq '.github.owner // ""' "$TARGET_REPO/.sdlc-agents/selection.yaml")
 GH_REPO=$(yq '.github.repo // ""' "$TARGET_REPO/.sdlc-agents/selection.yaml")
 ACCOUNT_ID=$(yq '.aws.account_id' "$TARGET_REPO/.sdlc-agents/selection.yaml")
+AWS_REGION=$(yq '.aws.region' "$TARGET_REPO/.sdlc-agents/selection.yaml")
 # If github.owner/repo aren't in selection.yaml yet (connect-github hasn't
 # run), derive them from git -C "$TARGET_REPO" remote get-url origin and
 # confirm with the user before writing the trust policy.
+export GH_OWNER GH_REPO ACCOUNT_ID AWS_REGION
 
-cat > /tmp/deploy-trust.json <<EOF
-{
-  "Version": "2012-10-17",
-  "Statement": [{
-    "Effect": "Allow",
-    "Principal": {
-      "Federated": "arn:aws:iam::${ACCOUNT_ID}:oidc-provider/token.actions.githubusercontent.com"
-    },
-    "Action": "sts:AssumeRoleWithWebIdentity",
-    "Condition": {
-      "StringEquals": {
-        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-        "token.actions.githubusercontent.com:sub": [
-          "repo:${GH_OWNER}/${GH_REPO}:ref:refs/heads/main",
-          "repo:${GH_OWNER}/${GH_REPO}:pull_request"
-        ]
-      }
-    }
-  }]
-}
-EOF
+WORK=$(mktemp -d)
+envsubst '${GH_OWNER} ${GH_REPO} ${ACCOUNT_ID} ${AWS_REGION}' \
+  < infra/deploy-role/trust-policy.json > "$WORK/trust.json"
+envsubst '${GH_OWNER} ${GH_REPO} ${ACCOUNT_ID} ${AWS_REGION}' \
+  < infra/deploy-role/deploy-policy.json > "$WORK/policy.json"
 
 aws iam create-role \
   --role-name sdlc-agents-deploy \
-  --assume-role-policy-document file:///tmp/deploy-trust.json \
+  --assume-role-policy-document "file://$WORK/trust.json" \
   --description "Assumed by GitHub Actions via OIDC to deploy SDLC agent fleet" \
-  || echo "(role exists — if it was created for a different repo, update trust policy)"
-
-rm /tmp/deploy-trust.json
+  || echo "(role exists — update its trust policy with aws iam update-assume-role-policy)"
 ```
 
-Attach the permissions the deploy workflow actually needs. `AdministratorAccess` is the fastest demo path; for production scope down to ECR push, `bedrock-agentcore-control:*` on the specific runtimes, `iam:PassRole` on `<agent>-agentcore-runtime`, and `cloudformation:DescribeStacks` on the foundation stack. See `docs/aws-deploy.md` for the full policy surface.
+Attach the scoped deploy policy. It covers only what `deploy-agent.yml` and `agent-dispatch.yml` call: ECR push to `sdlc-agents/*`, Inspector SBOM scan, `cloudformation:DescribeStacks` on `sdlc-agents-*`, AgentCore runtime create/update/get/invoke, `iam:PassRole` on `*-agentcore-runtime` (to AgentCore only), the dispatch registry SSM parameter, and invoking `dispatch-router-*`. Do not attach an administrator policy. If a deploy fails with `AccessDeniedException`, add the one missing action to `infra/deploy-role/deploy-policy.json` and re-run this step.
 
 ```bash
-aws iam attach-role-policy \
+aws iam put-role-policy \
   --role-name sdlc-agents-deploy \
-  --policy-arn arn:aws:iam::aws:policy/AdministratorAccess
+  --policy-name sdlc-agents-deploy \
+  --policy-document "file://$WORK/policy.json"
+
+rm -r "$WORK"
 ```
 
 Capture the role ARN — it goes into GitHub Secrets as `AWS_DEPLOY_ROLE_ARN` in Step 5.
@@ -213,7 +200,7 @@ Both are required — the deploy workflow's `aws-actions/configure-aws-credentia
 
 ## AWS org gotchas to flag
 
-AgentCore is new and AWS org-level SCPs sometimes block `bedrock-agentcore:*` actions even with AdministratorAccess on the role. If `update-agent-runtime` or `delete-agent-runtime` returns `AccessDeniedException`:
+AgentCore is new and AWS org-level SCPs sometimes block `bedrock-agentcore:*` actions even when the role policy allows them. If `update-agent-runtime` or `delete-agent-runtime` returns `AccessDeniedException`:
 
 - Simulate the policy: `aws iam simulate-principal-policy --policy-source-arn <role> --action-names bedrock-agentcore:UpdateAgentRuntime`
 - If simulate shows allowed but the API returns denied, it's an SCP. Tell the user — you can't fix org SCPs from here.
