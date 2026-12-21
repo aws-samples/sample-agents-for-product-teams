@@ -83,10 +83,7 @@ cat > /tmp/trust.json <<EOF
     "Condition": {
       "StringEquals": {
         "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-        "token.actions.githubusercontent.com:sub": [
-          "repo:${GITHUB_ORG}/${GITHUB_REPO}:ref:refs/heads/main",
-          "repo:${GITHUB_ORG}/${GITHUB_REPO}:pull_request"
-        ]
+        "token.actions.githubusercontent.com:sub": "repo:${GITHUB_ORG}/${GITHUB_REPO}:ref:refs/heads/main"
       }
     }
   }]
@@ -102,7 +99,7 @@ aws iam create-role \
 rm /tmp/trust.json
 ```
 
-**Why two explicit subjects and not `:*`:** `StringLike: repo:<org>/<repo>:*` allows any branch, tag, or environment in the repo to assume the role — including feature branches that haven't been reviewed. The `claude-code.yml` workflow needs exactly two subjects: `pull_request` (only emitted for the `pull_request: [opened, synchronize]` trigger, the sole "pull request event" in OIDC terms) and `ref:refs/heads/main` (the default-branch sub — emitted for `issue_comment`, `pull_request_review`, and `pull_request_review_comment`, all of which run in the default-branch context). Enumerating them with `StringEquals` is the default here. If you share the role across multiple repos, extend the list — one entry per `<org>/<repo>` per subject — rather than falling back to `StringLike` with wildcards.
+**Why one explicit subject and not `:*`:** `StringLike: repo:<org>/<repo>:*` allows any branch, tag, or environment in the repo to assume the role, including feature branches that haven't been reviewed. Pull-request runs are not trusted either: a pull request can edit the workflow file, so it would be able to call Bedrock on your account. The `claude-code.yml` workflow below therefore uses only default-branch triggers (`issue_comment` and `issues`), whose OIDC subject is `ref:refs/heads/main`. If you share the role across multiple repos, extend the list with one `ref:refs/heads/main` entry per `<org>/<repo>` rather than falling back to `StringLike` with wildcards.
 
 ### 2c. Attach the Bedrock permission
 
@@ -152,24 +149,15 @@ name: Claude Code Assistant
 on:
   issue_comment:
     types: [created]
-  pull_request_review_comment:
-    types: [created]
-  pull_request_review:
-    types: [submitted]
-  pull_request:
-    types: [opened, synchronize]
   issues:
     types: [opened, assigned, labeled]
 
 jobs:
   claude-response:
-    # Respond on:
-    #   - any PR open/sync (auto-review — remove this line to make review explicit-only)
-    #   - @claude in an issue, issue comment, or PR review comment
+    # Respond on @claude in an issue or in an issue/PR conversation comment.
+    # Only default-branch triggers: the role trusts only the main-branch subject.
     if: |
-      github.event_name == 'pull_request' ||
       (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
       (github.event_name == 'issues' && contains(github.event.issue.body, '@claude'))
     runs-on: ubuntu-latest
     permissions:
@@ -198,12 +186,7 @@ jobs:
 
 **Two knobs to tune before the user commits:**
 
-1. **Auto-review on every PR vs explicit `@claude review`.** The `pull_request` trigger above runs on *every* push to *every* PR. On active repos this gets noisy and spendy. To make review explicit:
-
-   - Remove `github.event_name == 'pull_request' ||` from the `if:` condition.
-   - Remove the `pull_request` entry from `on:`.
-
-   Now `@claude review` in a PR comment triggers it; nothing auto-runs.
+1. **Review is explicit.** `@claude review` in a PR conversation comment triggers it; nothing runs automatically on a pull request. Do not add `pull_request`, `pull_request_review` or `pull_request_review_comment` triggers: their OIDC subject is the pull-request one, which the role does not trust (and should not).
 
 2. **Issue coding gate.** The condition above triggers on *any* issue body containing `@claude`. Narrower options:
 
@@ -265,7 +248,7 @@ gh run view <run-id> --log
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `Could not assume role with OIDC: Not authorized to perform sts:AssumeRoleWithWebIdentity` | Trust policy doesn't allow this repo | Check `sub` condition in Step 2b — must match `repo:<org>/<repo>:ref:refs/heads/main` or `repo:<org>/<repo>:pull_request` |
+| `Could not assume role with OIDC: Not authorized to perform sts:AssumeRoleWithWebIdentity` | Trust policy doesn't allow this repo | Check `sub` condition in Step 2b — must be exactly `repo:<org>/<repo>:ref:refs/heads/main`, and the workflow must run on `issue_comment` or `issues` (not a pull-request trigger) |
 | `AccessDeniedException when calling InvokeModel` | Role lacks Bedrock permission | Re-check the inline policy from Step 2c; confirm resource ARNs match the region |
 | `You don't have access to the model with the specified model ID` | Bedrock model access not enabled | Request access in Bedrock console → Model access → Opus 4.7 |
 | Action runs but `@claude` gets no response | Condition in `if:` didn't match | Check event name + body in the run logs; adjust the condition |

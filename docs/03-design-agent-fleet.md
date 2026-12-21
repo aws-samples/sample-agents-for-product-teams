@@ -196,7 +196,7 @@ The shared workflow also supports the `env_vars` input, which is passed through 
 
 **Inbound triggers:**
 - `issue_comment` containing `@<agent>` mention → `agent-dispatch.yml` → Dispatch Router
-- `pull_request_review_comment` containing `@<agent>` mention → `agent-dispatch.yml` → Dispatch Router
+- (`pull_request_review_comment` is not a dispatch trigger: its OIDC subject is the pull-request one, which the deploy role does not trust. Mention the agent in a PR conversation comment instead.)
 - `issues` with assignment to a bot user (future) → same path
 
 **Outbound actions (via GitHub MCP):**

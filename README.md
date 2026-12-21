@@ -148,25 +148,14 @@ Go to **Settings → Secrets and variables → Actions** and add:
 
 | Secret | Description |
 |--------|-------------|
-| `AWS_DEPLOY_ROLE_ARN` | ARN of the IAM role for GitHub Actions OIDC (created by `infra/foundation`) |
+| `AWS_DEPLOY_ROLE_ARN` | ARN of the IAM role for GitHub Actions OIDC (created by hand, see below; not by `infra/foundation`) |
 | `AWS_ACCOUNT_ID` | Your AWS account ID |
 
 The deploy workflows use OIDC — no long-lived credentials needed. The IAM role must have a trust policy allowing `token.actions.githubusercontent.com` for this repository.
 
 ### 3. Configure GitHub Actions OIDC trust
 
-The IAM role created in step 1 needs a trust policy like:
-
-```json
-{
-  "Effect": "Allow",
-  "Principal": { "Federated": "arn:aws:iam::YOUR_ACCOUNT:oidc-provider/token.actions.githubusercontent.com" },
-  "Action": "sts:AssumeRoleWithWebIdentity",
-  "Condition": {
-    "StringLike": { "token.actions.githubusercontent.com:sub": "repo:YOUR_ORG/YOUR_REPO:*" }
-  }
-}
-```
+The IAM role needs the trust policy in `infra/deploy-role/trust-policy.json`, which admits only the `main` branch of this repository (`repo:YOUR_ORG/YOUR_REPO:ref:refs/heads/main`, audience `sts.amazonaws.com`). Do not trust pull-request runs or use a wildcard subject: a pull request can edit a workflow and would then receive the role's credentials. Attach the scoped policy in `infra/deploy-role/deploy-policy.json` rather than an administrator policy. `docs/aws-deploy.md` §1.3 has the details and how to tighten a role you already created.
 
 ### 4. Create ECR repositories
 

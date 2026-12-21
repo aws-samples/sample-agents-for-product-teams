@@ -92,7 +92,7 @@ This creates:
 - S3 bucket `sdlc-agent-artifacts-${AWS_ACCOUNT_ID}-${STAGE}`
 - Lambda `dispatch-router-${STAGE}`
 - Lambda `asana-webhook-${STAGE}` + API Gateway endpoint (for Asana)
-- IAM role `GitHubActionsDeployRole` with OIDC trust (used by all deploy workflows)
+- IAM deploy role with OIDC trust for the `main` branch only and the scoped policy in `infra/deploy-role/` (used by all deploy workflows)
 
 After deploy, capture these outputs:
 ```bash
@@ -276,7 +276,7 @@ Asana will send a handshake request immediately. The Lambda handles it automatic
 
 **Ask the user:** "Do you want `@claude` to work in GitHub comments and PRs? This uses the `claude-code.yml` workflow."
 
-If yes, no extra setup is needed — the workflow uses the same `AWS_DEPLOY_ROLE_ARN` secret and Bedrock OIDC access that was already configured. The IAM role needs `bedrock:InvokeModel` for `us.anthropic.claude-opus-4-7-v1`.
+If yes, run `sdlc-agents-setup-claude-code`. It creates a dedicated `ClaudeCodeBedrockRole` (trusted for the main-branch OIDC subject only, `bedrock:InvokeModel` on `us.anthropic.claude-opus-4-7-v1`); the scoped deploy role does not include Bedrock model access.
 
 To verify the permission is in place:
 ```bash
