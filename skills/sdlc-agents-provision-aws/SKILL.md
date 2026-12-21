@@ -88,7 +88,7 @@ aws iam create-role \
   || echo "(role already exists, skipping create)"
 ```
 
-Add an inline policy that lets the runtime invoke only the model it uses. Do not attach `AmazonBedrockFullAccess`: it allows every Bedrock action on every resource. The default model is `us.anthropic.claude-opus-4-7` (see `agents/shared/bedrock.py`); that is a cross-region inference profile, so the role needs the profile and the foundation model in each region the profile routes to. Replace `MODEL` with the foundation model ID behind the profile (for example `anthropic.claude-opus-4-7`).
+Add an inline policy that lets the runtime invoke only the model it uses. Do not attach `AmazonBedrockFullAccess`: it allows every Bedrock action on every resource. The default model is `us.anthropic.claude-opus-4-7` (see `agents/shared/bedrock.py`); that is a cross-region inference profile, so the role needs the profile and the foundation model in each region the profile routes to. Replace `MODEL` with the foundation model ID behind the profile (for example `anthropic.claude-opus-4-7`); `aws bedrock get-inference-profile --inference-profile-identifier us.anthropic.claude-opus-4-7 --region "${AWS_REGION}" --query 'models[].modelArn'` lists the exact ARNs. The last entry is the Titan embedding model that the `adr` agent uses for semantic matching of existing ADRs; without it that agent falls back to keyword matching. If you set `BEDROCK_MODEL_ID` to another model, add its ARN here.
 
 ```bash
 aws iam put-role-policy \
@@ -101,7 +101,8 @@ aws iam put-role-policy \
       "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
       "Resource": [
         "arn:aws:bedrock:*::foundation-model/MODEL",
-        "arn:aws:bedrock:'"${AWS_REGION}"':'"${ACCOUNT_ID}"':inference-profile/us.anthropic.claude-opus-4-7"
+        "arn:aws:bedrock:'"${AWS_REGION}"':'"${ACCOUNT_ID}"':inference-profile/us.anthropic.claude-opus-4-7",
+        "arn:aws:bedrock:'"${AWS_REGION}"'::foundation-model/amazon.titan-embed-text-v2:0"
       ]
     }]
   }'
