@@ -69,6 +69,62 @@ def test_guardrail_scores_context_text_from_other_authors(router):
     assert "open" not in scored
 
 
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("issue_title", "ATTACK"),
+        ("issue_body", "ATTACK"),
+        ("issue_comments", "ATTACK"),
+        ("issue_labels", "ATTACK"),
+        ("issue_assignees", "ATTACK"),
+        ("pr_title", "ATTACK"),
+        ("pr_body", "ATTACK"),
+        ("comments", "ATTACK"),
+        ("task_name", "ATTACK"),
+        ("task_notes", "ATTACK"),
+        ("task_assignee_name", "ATTACK"),
+        ("project_name", "ATTACK"),
+        ("task_custom_fields", [{"name": "Priority", "value": "ATTACK"}]),
+        ("task_custom_fields", [{"name": "ATTACK", "value": "high"}]),
+        ("some_new_field", {"nested": ["ATTACK"]}),
+    ],
+)
+def test_attack_in_any_context_field_blocks_dispatch(router, key, value):
+    def fake_check(text):
+        blocked = "ATTACK" in text
+        return MagicMock(
+            outcome="blocked" if blocked else "passed", reason="PROMPT_ATTACK"
+        )
+
+    with (
+        patch("guardrail.check_prompt", side_effect=fake_check),
+        patch("reply.post_github_comment", return_value=True),
+        patch.object(router, "invoke_agent") as mock_invoke,
+    ):
+        resp = router.handler(_event(**{key: value}), None)
+    assert resp["statusCode"] == 400
+    mock_invoke.assert_not_called()
+
+
+def test_id_keys_and_non_text_values_are_not_scored(router):
+    scored = router.build_guardrail_input(
+        "@workitems hi",
+        {
+            "repo": "acme/web",
+            "issue_number": "7",
+            "pr_number": 3,
+            "is_pr": "false",
+            "issue_state": "open",
+            "task_gid": "123",
+            "project_gid": "456",
+            "task_due_on": None,
+            "count": 5,
+            "task_custom_fields": [],
+        },
+    )
+    assert scored == "@workitems hi"
+
+
 def test_injection_in_issue_body_blocks_dispatch(router):
     def fake_check(text):
         blocked = "ignore previous instructions" in text

@@ -19,17 +19,19 @@ permissions:
   contents: read
 
 jobs:
-  dispatch:
-    # The mention list below (and the matching loop further down) covers every
-    # agent the fleet can ship — including roadmap names (@uat, @merge, @triage)
-    # that aren't deployed yet. sdlc-agents-register-triggers has the operator
-    # edit this list to match the agents selected in .sdlc-agents/selection.yaml
-    # before enabling the workflow. If you're reading this in the installer
-    # repo, the full list is intentional.
-    #
-    # The job holds an OIDC token and can assume the AWS role, so it only runs
-    # for comments written by repository members. Anyone else can comment on a
-    # public repo; their comments never reach the credential step.
+  # Runs without AWS credentials (no id-token permission). The dispatch job
+  # below needs it, so it only starts when the commenter has write access to
+  # this repository. Anyone can comment on a public repo, and MEMBER means any
+  # member of the owning organization (COLLABORATOR can be read-only), so the
+  # author_association filter is only a cheap first cut; the repository
+  # permission is the actual check.
+  authorize:
+    # The mention list below (and the matching loop in the dispatch job) covers
+    # every agent the fleet can ship — including roadmap names (@uat, @merge,
+    # @triage) that aren't deployed yet. sdlc-agents-register-triggers has the
+    # operator edit this list to match the agents selected in
+    # .sdlc-agents/selection.yaml before enabling the workflow. If you're
+    # reading this in the installer repo, the full list is intentional.
     if: |
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
       (
@@ -41,6 +43,28 @@ jobs:
         contains(github.event.comment.body, '@merge') ||
         contains(github.event.comment.body, '@triage')
       )
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Require write access to the repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT_USER: ${{ github.event.comment.user.login }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Fails closed: any API error, empty answer or other role stops the run.
+          ROLE=$(gh api "repos/$REPO/collaborators/$COMMENT_USER/permission" --jq '.role_name') || {
+            echo "Could not read the permission of the commenter; not dispatching"; exit 1
+          }
+          case "$ROLE" in
+            admin|maintain|write) echo "commenter role: $ROLE" ;;
+            *) echo "Commenter does not have write access; not dispatching"; exit 1 ;;
+          esac
+
+  dispatch:
+    # Skipped unless the authorize job succeeded (so also skipped when it was).
+    needs: authorize
     runs-on: ubuntu-latest
     permissions:
       id-token: write

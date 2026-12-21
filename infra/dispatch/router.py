@@ -166,24 +166,43 @@ def check_authorization(agent_config: dict, sender: str, source: str) -> bool:
 
 # --- Guardrail Input ---------------------------------------------------------
 
-# Context fields that carry text written by people other than the sender.
-# The agent reads these, so they can hold an injected instruction.
-_GUARDRAIL_CONTEXT_FIELDS = (
-    "issue_title",
-    "issue_body",
-    "issue_comments",
-    "task_name",
-    "task_notes",
+# Everything in the context is text the agent can read, so it is all scored
+# except these keys, which hold identifiers or fixed values.
+_GUARDRAIL_SKIP_KEYS = frozenset(
+    {
+        "repo",
+        "issue_number",
+        "pr_number",
+        "is_pr",
+        "issue_state",
+        "task_gid",
+        "project_gid",
+        "channel_id",
+        "thread_ts",
+    }
 )
 
 
+def _strings(value):
+    """Yield every string inside a value, descending into lists and dicts."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
 def build_guardrail_input(body: str, source_context: dict) -> str:
-    """Join the sender's text and the context text the agent will read."""
+    """Join the sender's text and all context text the agent will read."""
+    # shortcut: the whole thread is scored in one call; chunk it when threads
+    # exceed the ApplyGuardrail limit (the call then fails closed with a 503).
     parts = [body or ""]
-    for field in _GUARDRAIL_CONTEXT_FIELDS:
-        value = source_context.get(field)
-        if isinstance(value, str) and value.strip():
-            parts.append(value)
+    for key, value in source_context.items():
+        if key not in _GUARDRAIL_SKIP_KEYS:
+            parts.extend(s for s in _strings(value) if s.strip())
     return "\n\n".join(parts)
 
 
