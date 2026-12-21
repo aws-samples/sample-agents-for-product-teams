@@ -161,6 +161,29 @@ def check_authorization(agent_config: dict, sender: str, source: str) -> bool:
     return sender in allowed_users
 
 
+# --- Guardrail Input ---------------------------------------------------------
+
+# Context fields that carry text written by people other than the sender.
+# The agent reads these, so they can hold an injected instruction.
+_GUARDRAIL_CONTEXT_FIELDS = (
+    "issue_title",
+    "issue_body",
+    "issue_comments",
+    "task_name",
+    "task_notes",
+)
+
+
+def build_guardrail_input(body: str, source_context: dict) -> str:
+    """Join the sender's text and the context text the agent will read."""
+    parts = [body or ""]
+    for field in _GUARDRAIL_CONTEXT_FIELDS:
+        value = source_context.get(field)
+        if isinstance(value, str) and value.strip():
+            parts.append(value)
+    return "\n\n".join(parts)
+
+
 # --- Concurrency -------------------------------------------------------------
 
 
@@ -372,11 +395,11 @@ def handler(event, context):
         return _error(429, f"@{agent_id} is at capacity ({max_concurrent} active). Try again later.")
 
     # --- Guardrail (prompt-injection edge check, T-1/T-2/T-3) ---
-    # Score the raw `body` — the text the user typed plus any surrounding
-    # context that reached this Lambda. We run the check before creating an
+    # Score the raw `body` plus the context text other people wrote (issue
+    # body, earlier comments, task notes). We run the check before creating an
     # assignment so a block is cheap and doesn't pollute concurrency counts
     # with aborted dispatches.
-    guardrail_input = body or instruction
+    guardrail_input = build_guardrail_input(body or instruction, source_context)
     guardrail_result = guardrail.check_prompt(guardrail_input)
 
     if guardrail_result.outcome == "blocked":

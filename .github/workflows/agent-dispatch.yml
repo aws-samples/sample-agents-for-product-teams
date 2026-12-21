@@ -26,14 +26,21 @@ jobs:
     # edit this list to match the agents selected in .sdlc-agents/selection.yaml
     # before enabling the workflow. If you're reading this in the installer
     # repo, the full list is intentional.
+    #
+    # The job holds an OIDC token and can assume the AWS role, so it only runs
+    # for comments written by repository members. Anyone else can comment on a
+    # public repo; their comments never reach the credential step.
     if: |
-      contains(github.event.comment.body, '@workitems') ||
-      contains(github.event.comment.body, '@researcher') ||
-      contains(github.event.comment.body, '@docwriter') ||
-      contains(github.event.comment.body, '@adr') ||
-      contains(github.event.comment.body, '@uat') ||
-      contains(github.event.comment.body, '@merge') ||
-      contains(github.event.comment.body, '@triage')
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+      (
+        contains(github.event.comment.body, '@workitems') ||
+        contains(github.event.comment.body, '@researcher') ||
+        contains(github.event.comment.body, '@docwriter') ||
+        contains(github.event.comment.body, '@adr') ||
+        contains(github.event.comment.body, '@uat') ||
+        contains(github.event.comment.body, '@merge') ||
+        contains(github.event.comment.body, '@triage')
+      )
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -57,7 +64,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           # Fetch full issue details
-          ISSUE_JSON=$(gh api repos/$REPO/issues/$ISSUE_NUMBER)
+          ISSUE_JSON=$(gh api "repos/$REPO/issues/$ISSUE_NUMBER")
           ISSUE_TITLE=$(echo "$ISSUE_JSON" | jq -r '.title')
           ISSUE_BODY=$(echo "$ISSUE_JSON" | jq -r '.body // ""')
           ISSUE_LABELS=$(echo "$ISSUE_JSON" | jq -r '[.labels[].name] | join(", ")')
@@ -66,7 +73,7 @@ jobs:
           IS_PR=$(echo "$ISSUE_JSON" | jq -r 'if .pull_request then "true" else "false" end')
 
           # Fetch all comments on the issue/PR
-          COMMENTS=$(gh api repos/$REPO/issues/$ISSUE_NUMBER/comments \
+          COMMENTS=$(gh api "repos/$REPO/issues/$ISSUE_NUMBER/comments" \
             --jq '.[] | "[\(.user.login) at \(.created_at)]:\n\(.body)\n"')
 
           # Resolve agent from @mention in the comment body.
