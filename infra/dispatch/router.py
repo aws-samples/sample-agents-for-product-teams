@@ -551,7 +551,7 @@ def handler(event, context):
     # --- Invoke agent ---
     try:
         invoke_agent(agent_config, instruction, source, source_context, assignment_id)
-    except Exception as e:  # noqa: BLE001 - any invoke failure is recorded and returned as a 500
+    except Exception as e:
         # Detail stays in the log; the caller and the table get the error type only.
         logger.exception(
             "Failed to invoke agent %s (assignment %s)", agent_id, assignment_id
