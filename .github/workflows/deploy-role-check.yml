@@ -13,17 +13,20 @@ jobs:
   deploy-role:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
 
-      - name: Install PyYAML
-        run: pip install --quiet pyyaml==6.0.2
+      - name: Install dependencies
+        run: pip install --quiet pyyaml==6.0.2 pytest==8.3.4
 
       # Fails on an administrator policy, a pull-request or wildcard OIDC
       # subject, an over-broad deploy policy, or pull-request triggers on a
       # workflow that assumes an AWS role.
       - name: Check deploy role guidance
         run: python scripts/check_deploy_role.py
+
+      - name: Test the checker against broken fixtures
+        run: python -m pytest -q scripts/test_check_deploy_role.py

@@ -82,17 +82,53 @@ def check_trust() -> None:
             )
 
 
-def check_policy() -> None:
-    doc = render(ROOT / "infra/deploy-role/deploy-policy.json")
+def policy_errors(doc: dict) -> list[str]:
+    """Return problems found in a rendered deploy policy (sample values filled in)."""
+    found = []
     for st in doc["Statement"]:
         sid = st.get("Sid", "?")
         if st["Effect"] != "Allow":
             continue
-        for action in as_list(st["Action"]):
+        actions = as_list(st["Action"])
+        for action in actions:
             if action == "*" or action.endswith(":*"):
-                fail(f"policy {sid}: wildcard action {action}")
+                found.append(f"policy {sid}: wildcard action {action}")
             if "*" in as_list(st["Resource"]) and action not in WILDCARD_RESOURCE_OK:
-                fail(f"policy {sid}: {action} must not use Resource *")
+                found.append(f"policy {sid}: {action} must not use Resource *")
+        for res in as_list(st["Resource"]):
+            if res == "*":
+                continue
+            parts = res.split(":", 5)
+            if len(parts) < 6 or parts[0] != "arn":
+                found.append(f"policy {sid}: malformed resource {res}")
+                continue
+            _, _, service, region, account, name = parts
+            if account != SAMPLE["${ACCOUNT_ID}"]:
+                found.append(
+                    f"policy {sid}: account must be the deployer's, found {res}"
+                )
+            if region != ("" if service == "iam" else SAMPLE["${AWS_REGION}"]):
+                found.append(
+                    f"policy {sid}: region must be the deployer's, found {res}"
+                )
+            if service == "iam" and not re.fullmatch(
+                r"role/(?=.*[A-Za-z0-9])[^/]+", name
+            ):
+                found.append(
+                    f"policy {sid}: role name must not be only a wildcard, found {res}"
+                )
+        if "iam:PassRole" in actions:
+            cond = st.get("Condition", {}).get("StringEquals", {})
+            if cond.get("iam:PassedToService") != "bedrock-agentcore.amazonaws.com":
+                found.append(
+                    f"policy {sid}: iam:PassRole needs an iam:PassedToService condition"
+                )
+    return found
+
+
+def check_policy() -> None:
+    for e in policy_errors(render(ROOT / "infra/deploy-role/deploy-policy.json")):
+        fail(e)
 
 
 def check_text() -> None:
