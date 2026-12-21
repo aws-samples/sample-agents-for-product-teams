@@ -239,6 +239,16 @@ def process_custom_field(event_data: dict, invocation_state: dict):
     if not task_gid:
         return
 
+    # The event's actor made *this* change. Only act when the changed field is
+    # the Agent field, otherwise an allowlisted person editing an unrelated
+    # field would start whatever Agent value someone else set earlier. Asana
+    # sends the changed field in change.new_value; when it is absent or
+    # different, skip (fail closed).
+    new_value = event_data.get("change", {}).get("new_value")
+    changed_gid = new_value.get("gid") if isinstance(new_value, dict) else None
+    if not AGENT_FIELD_GID or changed_gid != AGENT_FIELD_GID:
+        return
+
     task = get_task(task_gid, invocation_state)
 
     # Find the Agent custom field value
