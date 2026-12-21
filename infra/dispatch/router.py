@@ -245,7 +245,11 @@ _CONTEXT_ID_KEYS = (
 
 
 def _context_ids(source_context: dict) -> dict:
-    return {k: source_context[k] for k in _CONTEXT_ID_KEYS if source_context.get(k) is not None}
+    return {
+        k: source_context[k]
+        for k in _CONTEXT_ID_KEYS
+        if source_context.get(k) is not None
+    }
 
 
 def create_assignment(
@@ -271,7 +275,9 @@ def create_assignment(
             "trigger_type": trigger_type,
             "requester": requester,
             "instruction": instruction[:INSTRUCTION_EXCERPT_CHARS],
-            "instruction_sha256": hashlib.sha256(instruction.encode("utf-8")).hexdigest(),
+            "instruction_sha256": hashlib.sha256(
+                instruction.encode("utf-8")
+            ).hexdigest(),
             "status": "dispatched",
             "source_context": _context_ids(source_context),
             "created_at": now,
@@ -545,11 +551,19 @@ def handler(event, context):
     # --- Invoke agent ---
     try:
         invoke_agent(agent_config, instruction, source, source_context, assignment_id)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - any invoke failure is recorded and returned as a 500
         # Detail stays in the log; the caller and the table get the error type only.
-        logger.exception("Failed to invoke agent %s (assignment %s)", agent_id, assignment_id)
-        update_assignment(assignment_id, status="failed", result_summary=f"invoke failed: {type(e).__name__}")
-        return _error(500, f"failed to invoke @{agent_id}; see assignment {assignment_id}")
+        logger.exception(
+            "Failed to invoke agent %s (assignment %s)", agent_id, assignment_id
+        )
+        update_assignment(
+            assignment_id,
+            status="failed",
+            result_summary=f"invoke failed: {type(e).__name__}",
+        )
+        return _error(
+            500, f"failed to invoke @{agent_id}; see assignment {assignment_id}"
+        )
 
     logger.info("Dispatched assignment %s to %s", assignment_id, agent_id)
 

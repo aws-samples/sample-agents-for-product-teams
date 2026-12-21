@@ -55,7 +55,9 @@ def _event():
 
 
 def _passed():
-    return patch("guardrail.check_prompt", return_value=MagicMock(outcome="passed", reason=""))
+    return patch(
+        "guardrail.check_prompt", return_value=MagicMock(outcome="passed", reason="")
+    )
 
 
 def test_event_text_is_not_logged(router, caplog):
@@ -71,7 +73,10 @@ def test_row_stores_excerpt_hash_and_ids_only(router):
     item = router.assignments_table.put_item.call_args.kwargs["Item"]
     full_instruction = _event()["body"].split("@workitems", 1)[1].strip()
     assert len(item["instruction"]) == router.INSTRUCTION_EXCERPT_CHARS
-    assert item["instruction_sha256"] == hashlib.sha256(full_instruction.encode()).hexdigest()
+    assert (
+        item["instruction_sha256"]
+        == hashlib.sha256(full_instruction.encode()).hexdigest()
+    )
     assert item["source_context"] == {"repo": "acme/web", "issue_number": "7"}
     # The agent still receives the full text.
     assert mock_invoke.call_args.args[1] == full_instruction
