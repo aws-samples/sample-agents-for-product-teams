@@ -1,0 +1,66 @@
+name: CloudFormation Checks
+
+# cfn-lint and cfn-guard (AWS Guard Rules Registry) on the foundation template.
+# Tool and rule versions are pinned; the downloads are verified by SHA-256.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "infra/foundation/**"
+      - ".github/workflows/cfn-checks.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "infra/foundation/**"
+      - ".github/workflows/cfn-checks.yml"
+
+permissions:
+  contents: read
+
+env:
+  CFN_LINT_VERSION: "1.64.0"
+  CFN_GUARD_VERSION: "3.4.0"
+  # x86_64 tarball digest from the cfn-guard 3.4.0 release page.
+  CFN_GUARD_SHA256: "2abb404dfc4cd2d58fedbcc85231daaf85f33ab7d255ce329776e8a3080cf1c9"
+  # aws-guard-rules-registry commit and the digest of the rule file at it.
+  GUARD_RULES_COMMIT: "7f7340c26ae5d5e8874651dbffeb12e0e9f505b6"
+  GUARD_RULE_SHA256: "63e4332dfc0bcb1cfb57aa89ec89dc49b17ab0c39cd473060a4ea6dcea9fabbe"
+
+jobs:
+  cfn-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: cfn-lint
+        run: |
+          pip install "cfn-lint==${CFN_LINT_VERSION}"
+          cfn-lint infra/foundation/template.yaml
+
+      - name: Install cfn-guard
+        run: |
+          base="https://github.com/aws-cloudformation/cloudformation-guard/releases/download/${CFN_GUARD_VERSION}"
+          curl -fsSL -o cfn-guard.tar.gz "${base}/cfn-guard-v3-x86_64-ubuntu-latest.tar.gz"
+          echo "${CFN_GUARD_SHA256}  cfn-guard.tar.gz" | sha256sum -c -
+          tar xzf cfn-guard.tar.gz
+          install -m 0755 cfn-guard-v3-x86_64-ubuntu-latest/cfn-guard "${RUNNER_TEMP}/cfn-guard"
+
+      - name: Fetch S3_BUCKET_SSL_REQUESTS_ONLY rule
+        run: |
+          curl -fsSL -o "${RUNNER_TEMP}/s3_bucket_ssl_requests_only.guard" \
+            "https://raw.githubusercontent.com/aws-cloudformation/aws-guard-rules-registry/${GUARD_RULES_COMMIT}/rules/aws/amazon_s3/s3_bucket_ssl_requests_only.guard"
+          echo "${GUARD_RULE_SHA256}  ${RUNNER_TEMP}/s3_bucket_ssl_requests_only.guard" | sha256sum -c -
+
+      - name: cfn-guard
+        run: |
+          "${RUNNER_TEMP}/cfn-guard" validate \
+            -r "${RUNNER_TEMP}/s3_bucket_ssl_requests_only.guard" \
+            -d infra/foundation/template.yaml \
+            --show-summary fail

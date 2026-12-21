@@ -218,6 +218,34 @@ Resources:
                 "aws:SourceArn": !Sub arn:aws:s3:::sdlc-agent-artifacts-${AWS::AccountId}-${Stage}
               StringEquals:
                 "aws:SourceAccount": !Sub ${AWS::AccountId}
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt AccessLogsBucket.Arn
+              - !Sub ${AccessLogsBucket.Arn}/*
+            Condition:
+              Bool:
+                "aws:SecureTransport": false
+
+  ArtifactsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ArtifactsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt ArtifactsBucket.Arn
+              - !Sub ${ArtifactsBucket.Arn}/*
+            Condition:
+              Bool:
+                "aws:SecureTransport": false
 
   ArtifactsBucket:
     Type: AWS::S3::Bucket
@@ -307,8 +335,18 @@ Resources:
               Action:
                 - bedrock-agentcore:InvokeAgentRuntime
               Resource:
-                - !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/*
-                - !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/*/runtime-endpoint/*
+                # Only the shipping agents' runtimes. AgentCore names a runtime
+                # ID "<runtime name>-<suffix>" and the deploy workflow uses the
+                # agent ID as the runtime name. Add a pair of lines when you
+                # add an agent to .dispatch/agents.yaml.
+                - !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/workitems-*
+                - !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/workitems-*/runtime-endpoint/*
+                - !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/researcher-*
+                - !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/researcher-*/runtime-endpoint/*
+                - !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/docwriter-*
+                - !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/docwriter-*/runtime-endpoint/*
+                - !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/adr-*
+                - !Sub arn:aws:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/adr-*/runtime-endpoint/*
             - Effect: Allow
               Action:
                 - bedrock:ApplyGuardrail

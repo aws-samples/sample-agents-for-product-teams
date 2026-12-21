@@ -88,12 +88,23 @@ aws iam create-role \
   || echo "(role already exists, skipping create)"
 ```
 
-Attach `AmazonBedrockFullAccess` (the runtime needs to invoke Bedrock models):
+Add an inline policy that lets the runtime invoke only the model it uses. Do not attach `AmazonBedrockFullAccess`: it allows every Bedrock action on every resource. The default model is `us.anthropic.claude-opus-4-7` (see `agents/shared/bedrock.py`); that is a cross-region inference profile, so the role needs the profile and the foundation model in each region the profile routes to. Replace `MODEL` with the foundation model ID behind the profile (for example `anthropic.claude-opus-4-7`).
 
 ```bash
-aws iam attach-role-policy \
+aws iam put-role-policy \
   --role-name "${AGENT}-agentcore-runtime" \
-  --policy-arn arn:aws:iam::aws:policy/AmazonBedrockFullAccess
+  --policy-name bedrock-invoke-model \
+  --policy-document '{
+    "Version": "2012-10-17",
+    "Statement": [{
+      "Effect": "Allow",
+      "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+      "Resource": [
+        "arn:aws:bedrock:*::foundation-model/MODEL",
+        "arn:aws:bedrock:'"${AWS_REGION}"':'"${ACCOUNT_ID}"':inference-profile/us.anthropic.claude-opus-4-7"
+      ]
+    }]
+  }'
 ```
 
 Attach the per-agent inline policies matching the agent's tool footprint. Minimum set (all agents):
