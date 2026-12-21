@@ -36,8 +36,10 @@ AGENT = {"agent_id": "workitems", "authorization": {"users": [PERSON]}}
 
 
 def _run(webhook, fn, event):
-    with patch.object(webhook, "get_task", return_value=TASK), \
-         patch.object(webhook, "dispatch") as mock_dispatch:
+    with (
+        patch.object(webhook, "get_task", return_value=TASK),
+        patch.object(webhook, "dispatch") as mock_dispatch,
+    ):
         fn(event, {})
     return mock_dispatch
 
