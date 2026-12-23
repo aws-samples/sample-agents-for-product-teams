@@ -19,21 +19,52 @@ permissions:
   contents: read
 
 jobs:
-  dispatch:
-    # The mention list below (and the matching loop further down) covers every
-    # agent the fleet can ship — including roadmap names (@uat, @merge, @triage)
-    # that aren't deployed yet. sdlc-agents-register-triggers has the operator
-    # edit this list to match the agents selected in .sdlc-agents/selection.yaml
-    # before enabling the workflow. If you're reading this in the installer
-    # repo, the full list is intentional.
+  # Runs without AWS credentials (no id-token permission). The dispatch job
+  # below needs it, so it only starts when the commenter has write access to
+  # this repository. Anyone can comment on a public repo, and MEMBER means any
+  # member of the owning organization (COLLABORATOR can be read-only), so the
+  # author_association filter is only a cheap first cut; the repository
+  # permission is the actual check.
+  authorize:
+    # The mention list below (and the matching loop in the dispatch job) covers
+    # every agent the fleet can ship — including roadmap names (@uat, @merge,
+    # @triage) that aren't deployed yet. sdlc-agents-register-triggers has the
+    # operator edit this list to match the agents selected in
+    # .sdlc-agents/selection.yaml before enabling the workflow. If you're
+    # reading this in the installer repo, the full list is intentional.
     if: |
-      contains(github.event.comment.body, '@workitems') ||
-      contains(github.event.comment.body, '@researcher') ||
-      contains(github.event.comment.body, '@docwriter') ||
-      contains(github.event.comment.body, '@adr') ||
-      contains(github.event.comment.body, '@uat') ||
-      contains(github.event.comment.body, '@merge') ||
-      contains(github.event.comment.body, '@triage')
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+      (
+        contains(github.event.comment.body, '@workitems') ||
+        contains(github.event.comment.body, '@researcher') ||
+        contains(github.event.comment.body, '@docwriter') ||
+        contains(github.event.comment.body, '@adr') ||
+        contains(github.event.comment.body, '@uat') ||
+        contains(github.event.comment.body, '@merge') ||
+        contains(github.event.comment.body, '@triage')
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Require write access to the repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT_USER: ${{ github.event.comment.user.login }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Fails closed: any API error, empty answer or other role stops the run.
+          ROLE=$(gh api "repos/$REPO/collaborators/$COMMENT_USER/permission" --jq '.role_name') || {
+            echo "Could not read the permission of the commenter; not dispatching"; exit 1
+          }
+          case "$ROLE" in
+            admin|maintain|write) echo "commenter role: $ROLE" ;;
+            *) echo "Commenter does not have write access; not dispatching"; exit 1 ;;
+          esac
+
+  dispatch:
+    # Skipped unless the authorize job succeeded (so also skipped when it was).
+    needs: authorize
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -57,7 +88,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           # Fetch full issue details
-          ISSUE_JSON=$(gh api repos/$REPO/issues/$ISSUE_NUMBER)
+          ISSUE_JSON=$(gh api "repos/$REPO/issues/$ISSUE_NUMBER")
           ISSUE_TITLE=$(echo "$ISSUE_JSON" | jq -r '.title')
           ISSUE_BODY=$(echo "$ISSUE_JSON" | jq -r '.body // ""')
           ISSUE_LABELS=$(echo "$ISSUE_JSON" | jq -r '[.labels[].name] | join(", ")')
@@ -66,7 +97,7 @@ jobs:
           IS_PR=$(echo "$ISSUE_JSON" | jq -r 'if .pull_request then "true" else "false" end')
 
           # Fetch all comments on the issue/PR
-          COMMENTS=$(gh api repos/$REPO/issues/$ISSUE_NUMBER/comments \
+          COMMENTS=$(gh api "repos/$REPO/issues/$ISSUE_NUMBER/comments" \
             --jq '.[] | "[\(.user.login) at \(.created_at)]:\n\(.body)\n"')
 
           # Resolve agent from @mention in the comment body.

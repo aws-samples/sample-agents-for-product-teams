@@ -23,10 +23,9 @@ import uuid
 from decimal import Decimal
 
 import boto3
-from botocore.config import Config
-
 import guardrail
 import reply
+from botocore.config import Config
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -34,7 +33,9 @@ logger.setLevel(logging.INFO)
 # --- Clients -----------------------------------------------------------------
 
 dynamodb = boto3.resource("dynamodb")
-assignments_table = dynamodb.Table(os.environ.get("ASSIGNMENTS_TABLE", "dispatch-assignments"))
+assignments_table = dynamodb.Table(
+    os.environ.get("ASSIGNMENTS_TABLE", "dispatch-assignments")
+)
 ssm = boto3.client("ssm")
 cloudwatch = boto3.client("cloudwatch")
 agentcore = boto3.client(
@@ -106,7 +107,9 @@ def resolve_agent(mention: str, registry: dict) -> dict | None:
     return None
 
 
-def extract_mention_and_instruction(body: str, registry: dict) -> tuple[dict | None, str]:
+def extract_mention_and_instruction(
+    body: str, registry: dict
+) -> tuple[dict | None, str]:
     """Extract the first recognized @agent mention and the instruction text."""
     for match in MENTION_PATTERN.finditer(body):
         agent = resolve_agent(match.group(1), registry)
@@ -159,6 +162,48 @@ def check_authorization(agent_config: dict, sender: str, source: str) -> bool:
         return True
 
     return sender in allowed_users
+
+
+# --- Guardrail Input ---------------------------------------------------------
+
+# Everything in the context is text the agent can read, so it is all scored
+# except these keys, which hold identifiers or fixed values.
+_GUARDRAIL_SKIP_KEYS = frozenset(
+    {
+        "repo",
+        "issue_number",
+        "pr_number",
+        "is_pr",
+        "issue_state",
+        "task_gid",
+        "project_gid",
+        "channel_id",
+        "thread_ts",
+    }
+)
+
+
+def _strings(value):
+    """Yield every string inside a value, descending into lists and dicts."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
+def build_guardrail_input(body: str, source_context: dict) -> str:
+    """Join the sender's text and all context text the agent will read."""
+    # shortcut: the whole thread is scored in one call; chunk it when threads
+    # exceed the ApplyGuardrail limit (the call then fails closed with a 503).
+    parts = [body or ""]
+    for key, value in source_context.items():
+        if key not in _GUARDRAIL_SKIP_KEYS:
+            parts.extend(s for s in _strings(value) if s.strip())
+    return "\n\n".join(parts)
 
 
 # --- Concurrency -------------------------------------------------------------
@@ -244,7 +289,13 @@ def update_assignment(assignment_id: str, **kwargs):
 # --- Agent Invocation --------------------------------------------------------
 
 
-def invoke_agent(agent_config: dict, instruction: str, source: str, source_context: dict, assignment_id: str):
+def invoke_agent(
+    agent_config: dict,
+    instruction: str,
+    source: str,
+    source_context: dict,
+    assignment_id: str,
+):
     """Invoke an AgentCore Runtime agent."""
     runtime_arn = agent_config["runtime_arn"]
 
@@ -254,13 +305,15 @@ def invoke_agent(agent_config: dict, instruction: str, source: str, source_conte
             f"({runtime_arn!r}). Run scripts/sync_registry.py to substitute placeholders."
         )
 
-    payload = json.dumps({
-        "prompt": instruction,
-        "session_id": assignment_id,
-        "source": source,
-        "source_context": source_context,
-        "assignment_id": assignment_id,
-    }).encode("utf-8")
+    payload = json.dumps(
+        {
+            "prompt": instruction,
+            "session_id": assignment_id,
+            "source": source,
+            "source_context": source_context,
+            "assignment_id": assignment_id,
+        }
+    ).encode("utf-8")
 
     agentcore.invoke_agent_runtime(
         agentRuntimeArn=runtime_arn,
@@ -282,9 +335,16 @@ def _put_metric(name: str, dimensions: dict | None = None, value: float = 1.0):
     try:
         cloudwatch.put_metric_data(
             Namespace=CLOUDWATCH_NAMESPACE,
-            MetricData=[{"MetricName": name, "Dimensions": dims, "Value": value, "Unit": "Count"}],
+            MetricData=[
+                {
+                    "MetricName": name,
+                    "Dimensions": dims,
+                    "Value": value,
+                    "Unit": "Count",
+                }
+            ],
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - metrics are best-effort
         logger.warning("Failed to emit metric %s: %s", name, exc)
 
 
@@ -353,7 +413,11 @@ def handler(event, context):
         if pre_resolved_id not in agents:
             return _error(404, f"unknown agent: {pre_resolved_id}")
         agent_config = {**agents[pre_resolved_id], "agent_id": pre_resolved_id}
-        instruction = event.get("instruction", body or f"You have been assigned to task: {source_context.get('task_name', 'unknown')}")
+        instruction = event.get(
+            "instruction",
+            body
+            or f"You have been assigned to task: {source_context.get('task_name', 'unknown')}",
+        )
     else:
         # --- Parse @mention from body ---
         agent_config, instruction = extract_mention_and_instruction(body, registry)
@@ -369,14 +433,17 @@ def handler(event, context):
     # --- Concurrency ---
     max_concurrent = agent_config.get("limits", {}).get("max_concurrent", 5)
     if not check_concurrency(agent_id, max_concurrent):
-        return _error(429, f"@{agent_id} is at capacity ({max_concurrent} active). Try again later.")
+        return _error(
+            429,
+            f"@{agent_id} is at capacity ({max_concurrent} active). Try again later.",
+        )
 
     # --- Guardrail (prompt-injection edge check, T-1/T-2/T-3) ---
-    # Score the raw `body` — the text the user typed plus any surrounding
-    # context that reached this Lambda. We run the check before creating an
+    # Score the raw `body` plus the context text other people wrote (issue
+    # body, earlier comments, task notes). We run the check before creating an
     # assignment so a block is cheap and doesn't pollute concurrency counts
     # with aborted dispatches.
-    guardrail_input = body or instruction
+    guardrail_input = build_guardrail_input(body or instruction, source_context)
     guardrail_result = guardrail.check_prompt(guardrail_input)
 
     if guardrail_result.outcome == "blocked":
@@ -394,15 +461,21 @@ def handler(event, context):
             result_summary=f"guardrail intervened: {guardrail_result.reason}",
             completed_at=int(time.time()),
         )
-        _put_metric("GuardrailTripped", dimensions={"Source": source, "AgentId": agent_id})
-        reason_suffix = f" ({guardrail_result.reason})" if guardrail_result.reason else ""
+        _put_metric(
+            "GuardrailTripped", dimensions={"Source": source, "AgentId": agent_id}
+        )
+        reason_suffix = (
+            f" ({guardrail_result.reason})" if guardrail_result.reason else ""
+        )
         message = BLOCKED_MESSAGE_TEMPLATE.format(
             reason_suffix=reason_suffix,
             assignment_id=assignment_id,
         )
         if not _post_block_reply(source, source_context, message):
             _put_metric("GuardrailReplyFailed", dimensions={"Source": source})
-        return _error(400, f"@{agent_id} request blocked by guardrail: {guardrail_result.reason}")
+        return _error(
+            400, f"@{agent_id} request blocked by guardrail: {guardrail_result.reason}"
+        )
 
     if guardrail_result.outcome == "error":
         assignment_id = create_assignment(
@@ -419,7 +492,10 @@ def handler(event, context):
             result_summary=f"guardrail check failed: {guardrail_result.reason}",
             completed_at=int(time.time()),
         )
-        _put_metric("GuardrailError", dimensions={"Source": source, "Reason": guardrail_result.reason})
+        _put_metric(
+            "GuardrailError",
+            dimensions={"Source": source, "Reason": guardrail_result.reason},
+        )
         message = GUARDRAIL_ERROR_MESSAGE_TEMPLATE.format(assignment_id=assignment_id)
         if not _post_block_reply(source, source_context, message):
             _put_metric("GuardrailReplyFailed", dimensions={"Source": source})
@@ -438,7 +514,7 @@ def handler(event, context):
     # --- Invoke agent ---
     try:
         invoke_agent(agent_config, instruction, source, source_context, assignment_id)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - any invoke failure is recorded and returned as a 500
         logger.error("Failed to invoke agent %s: %s", agent_id, e)
         update_assignment(assignment_id, status="failed", result_summary=str(e))
         return _error(500, f"failed to invoke @{agent_id}: {e}")
