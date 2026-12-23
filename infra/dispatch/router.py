@@ -14,6 +14,7 @@ The router is intentionally simple — all intelligence lives in the agents.
 Adding a new agent is a config change in .dispatch/agents.yaml, not a code change.
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -226,6 +227,30 @@ def check_concurrency(agent_id: str, max_concurrent: int) -> bool:
 
 # --- Assignment Tracking -----------------------------------------------------
 
+INSTRUCTION_EXCERPT_CHARS = 120
+
+# Context keys that identify a thread or task. Everything else in the context
+# (issue and task text, comments, names) is project content and is not stored
+# or logged here.
+_CONTEXT_ID_KEYS = (
+    "repo",
+    "issue_number",
+    "pr_number",
+    "is_pr",
+    "task_gid",
+    "project_gid",
+    "channel_id",
+    "thread_ts",
+)
+
+
+def _context_ids(source_context: dict) -> dict:
+    return {
+        k: source_context[k]
+        for k in _CONTEXT_ID_KEYS
+        if source_context.get(k) is not None
+    }
+
 
 def create_assignment(
     agent_id: str,
@@ -240,6 +265,8 @@ def create_assignment(
     now = int(time.time())
     ttl = now + (30 * 24 * 60 * 60)  # 30 days
 
+    # The row keeps a short excerpt, a digest and the ids needed to find the
+    # thread. Full instruction and context text stays with the source system.
     assignments_table.put_item(
         Item={
             "assignment_id": assignment_id,
@@ -247,9 +274,12 @@ def create_assignment(
             "source": source,
             "trigger_type": trigger_type,
             "requester": requester,
-            "instruction": instruction,
+            "instruction": instruction[:INSTRUCTION_EXCERPT_CHARS],
+            "instruction_sha256": hashlib.sha256(
+                instruction.encode("utf-8")
+            ).hexdigest(),
             "status": "dispatched",
-            "source_context": source_context,
+            "source_context": _context_ids(source_context),
             "created_at": now,
             "completed_at": None,
             "duration_seconds": None,
@@ -394,8 +424,6 @@ def handler(event, context):
         }
     }
     """
-    logger.info("Dispatch event: %s", json.dumps(event))
-
     registry = load_registry()
 
     source = event.get("source", "unknown")
@@ -403,6 +431,15 @@ def handler(event, context):
     body = event.get("body", "")
     sender = event.get("sender", "unknown")
     source_context = event.get("context", {})
+
+    # Ids only: the event holds issue bodies, comments and task notes.
+    logger.info(
+        "Dispatch event: source=%s trigger_type=%s sender=%s context=%s",
+        source,
+        trigger_type,
+        sender,
+        json.dumps(_context_ids(source_context)),
+    )
 
     # --- Resolve agent ---
     # If agent_id is pre-resolved (e.g. by Asana webhook receiver), use it directly.
@@ -514,10 +551,19 @@ def handler(event, context):
     # --- Invoke agent ---
     try:
         invoke_agent(agent_config, instruction, source, source_context, assignment_id)
-    except Exception as e:  # noqa: BLE001 - any invoke failure is recorded and returned as a 500
-        logger.error("Failed to invoke agent %s: %s", agent_id, e)
-        update_assignment(assignment_id, status="failed", result_summary=str(e))
-        return _error(500, f"failed to invoke @{agent_id}: {e}")
+    except Exception as e:
+        # Detail stays in the log; the caller and the table get the error type only.
+        logger.exception(
+            "Failed to invoke agent %s (assignment %s)", agent_id, assignment_id
+        )
+        update_assignment(
+            assignment_id,
+            status="failed",
+            result_summary=f"invoke failed: {type(e).__name__}",
+        )
+        return _error(
+            500, f"failed to invoke @{agent_id}; see assignment {assignment_id}"
+        )
 
     logger.info("Dispatched assignment %s to %s", assignment_id, agent_id)
 
