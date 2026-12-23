@@ -8,6 +8,13 @@
 #   - Asana:  the user's numeric GID (e.g. "1202334567890123") — NOT the
 #             display name, which is self-editable and non-unique
 #   - Slack:  the user ID (e.g. "U0123ABCDEF")
+# For Asana assignment and Agent-field triggers the identity that is checked
+# is the Asana user who made the change, not the bot account that was
+# assigned and not an Asana rule. An allowlist that holds only bot GIDs (or
+# "asana_rule") no longer lets those triggers through: add the GIDs of the
+# people allowed to start agents. If a rule sets the field, the rule owner's
+# GID is checked; an event with no acting user is dropped. Agent-field events
+# are acted on only when the changed field is the Agent field.
 # Fails closed: an empty list causes the Dispatch Router to return 403 for
 # every sender. Populate with the identities of operators and peer-agent bot
 # accounts before first use. Cross-agent invocation is supported — list the

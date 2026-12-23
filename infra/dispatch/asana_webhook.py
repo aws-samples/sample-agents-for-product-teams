@@ -151,6 +151,23 @@ def dispatch(
 # --- Event Processors --------------------------------------------------------
 
 
+def _actor_gid(event_data: dict) -> str:
+    """Return the GID of the user who made the change, or "" when absent.
+
+    The webhook event's `user.gid` names who acted. The assignee (a bot) and
+    a constant like "asana_rule" are not people, so they must not stand in
+    for the allowlist check. Callers skip the event when this is empty, which
+    fails closed. Events with no `user` (for example some rule actions) are
+    therefore not dispatched.
+    """
+    user = event_data.get("user")
+    gid = user.get("gid") if isinstance(user, dict) else None
+    if not isinstance(gid, str) or not gid.strip():
+        logger.warning("Asana event has no acting user; not dispatching")
+        return ""
+    return gid
+
+
 def process_comment_mention(event_data: dict, invocation_state: dict):
     """Handle a new comment (story) on a task. Check for @agent mention."""
     story_gid = event_data.get("resource", {}).get("gid")
@@ -202,12 +219,16 @@ def process_assignment(event_data: dict, invocation_state: dict):
     if not agent_id:
         return  # Not assigned to a known bot
 
+    actor_gid = _actor_gid(event_data)
+    if not actor_gid:
+        return
+
     dispatch(
         agent_id=agent_id,
         trigger_type="assignment",
         instruction="You have been assigned to this Asana task. Read it and take appropriate action.",
-        # sender matches the allowlist — must be the immutable .gid, not .name
-        sender=assignee_gid,
+        # The person who made the change, checked against the allowlist.
+        sender=actor_gid,
         context=_build_task_context(task, task_gid),
     )
 
@@ -216,6 +237,16 @@ def process_custom_field(event_data: dict, invocation_state: dict):
     """Handle the 'Agent' custom field being set on a task."""
     task_gid = event_data.get("resource", {}).get("gid")
     if not task_gid:
+        return
+
+    # The event's actor made *this* change. Only act when the changed field is
+    # the Agent field, otherwise an allowlisted person editing an unrelated
+    # field would start whatever Agent value someone else set earlier. Asana
+    # sends the changed field in change.new_value; when it is absent or
+    # different, skip (fail closed).
+    new_value = event_data.get("change", {}).get("new_value")
+    changed_gid = new_value.get("gid") if isinstance(new_value, dict) else None
+    if not AGENT_FIELD_GID or changed_gid != AGENT_FIELD_GID:
         return
 
     task = get_task(task_gid, invocation_state)
@@ -233,11 +264,15 @@ def process_custom_field(event_data: dict, invocation_state: dict):
     if not agent_id:
         return
 
+    actor_gid = _actor_gid(event_data)
+    if not actor_gid:
+        return
+
     dispatch(
         agent_id=agent_id,
         trigger_type="custom_field",
         instruction=f"The Agent field was set to '{agent_id}' on this Asana task. Read it and take appropriate action.",
-        sender="asana_rule",
+        sender=actor_gid,
         context=_build_task_context(task, task_gid),
     )
 
